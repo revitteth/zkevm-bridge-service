@@ -684,7 +684,7 @@ func (p *PostgresStorage) UpdateL2DepositsStatus(ctx context.Context, exitRoot [
 
 // GetDepositsFromOtherL2ToClaim returns L2 deposits whose destination is an specific L2
 func (p *PostgresStorage) GetDepositsFromOtherL2ToClaim(ctx context.Context, destinationNetwork uint32, dbTx interface{}) ([]*etherman.Deposit, error) {
-	const getL2DepositsToClaimStatusSQL = `select sync.deposit.id, sync.deposit.leaf_type, sync.deposit.orig_net, sync.deposit.orig_addr, sync.deposit.amount, sync.deposit.dest_net, sync.deposit.dest_addr, sync.deposit.deposit_cnt, sync.deposit.block_id, sync.deposit.network_id, sync.deposit.tx_hash, sync.deposit.metadata, sync.deposit.ready_for_claim FROM sync.deposit where sync.deposit.deposit_cnt not in (select index FROM sync.claim where sync.claim.network_id = $1) and sync.deposit.network_id !=0 and sync.deposit.ignore = false and sync.deposit.dest_net = $1 and ready_for_claim =true order by sync.deposit.id desc;`
+	const getL2DepositsToClaimStatusSQL = `select sync.deposit.id, sync.deposit.leaf_type, sync.deposit.orig_net, sync.deposit.orig_addr, sync.deposit.amount, sync.deposit.dest_net, sync.deposit.dest_addr, sync.deposit.deposit_cnt, sync.deposit.block_id, sync.deposit.network_id, sync.deposit.tx_hash, sync.deposit.metadata, sync.deposit.ready_for_claim FROM sync.deposit where not exists (select 1 FROM sync.claim c where c.network_id = $1 and c.index = sync.deposit.deposit_cnt and not c.mainnet_flag and c.rollup_index + 1 = sync.deposit.network_id) and sync.deposit.network_id !=0 and sync.deposit.ignore = false and sync.deposit.dest_net = $1 and ready_for_claim =true order by sync.deposit.id desc;`
 	rows, err := p.getExecQuerier(dbTx).Query(ctx, getL2DepositsToClaimStatusSQL, destinationNetwork)
 	if err != nil {
 		return nil, err
@@ -787,13 +787,13 @@ func (p *PostgresStorage) GetPendingDepositsToClaim(ctx context.Context, address
 	} else if fromNetwork == 1 { // only L2
 		fromNetworkSQL = "AND d.network_id != 0"
 	}
-	getNumberPendingDepositsToClaimSQL := "SELECT count(*) FROM sync.deposit AS d WHERE dest_net = $1 AND ready_for_claim = true " + fromNetworkSQL + " AND leaf_type = $2 " + addrSQL + " AND NOT EXISTS (SELECT 1 FROM sync.claim c WHERE c.network_id = $1 AND c.index = d.deposit_cnt) AND NOT EXISTS (SELECT 1 FROM sync.monitored_txs mt WHERE mt.deposit_id = d.id) AND ignore = false"
+	getNumberPendingDepositsToClaimSQL := "SELECT count(*) FROM sync.deposit AS d WHERE dest_net = $1 AND ready_for_claim = true " + fromNetworkSQL + " AND leaf_type = $2 " + addrSQL + " AND NOT EXISTS (SELECT 1 FROM sync.claim c WHERE c.network_id = $1 AND c.index = d.deposit_cnt AND ((d.network_id = 0 AND c.mainnet_flag) OR (d.network_id <> 0 AND NOT c.mainnet_flag AND c.rollup_index + 1 = d.network_id))) AND NOT EXISTS (SELECT 1 FROM sync.monitored_txs mt WHERE mt.deposit_id = d.id) AND ignore = false"
 	var totalCount uint64
 	err := p.getExecQuerier(dbTx).QueryRow(ctx, getNumberPendingDepositsToClaimSQL, destNetwork, leafType).Scan(&totalCount)
 	if err != nil {
 		return nil, 0, err
 	}
-	getPendingDepositsToClaimSQL := "SELECT d.id, leaf_type, orig_net, orig_addr, amount, dest_net, dest_addr, deposit_cnt, block_id, b.block_num, d.network_id, tx_hash, metadata, ready_for_claim FROM sync.deposit AS d INNER JOIN sync.block AS b ON d.block_id = b.id WHERE dest_net = $1 AND ready_for_claim = true " + fromNetworkSQL + " AND leaf_type = $2 " + addrSQL + " AND ignore = false AND NOT EXISTS (SELECT 1 FROM sync.claim c WHERE c.network_id = $1 AND c.index = d.deposit_cnt) AND NOT EXISTS (SELECT 1 FROM sync.monitored_txs mt WHERE mt.deposit_id = d.id) ORDER BY d.deposit_cnt ASC "
+	getPendingDepositsToClaimSQL := "SELECT d.id, leaf_type, orig_net, orig_addr, amount, dest_net, dest_addr, deposit_cnt, block_id, b.block_num, d.network_id, tx_hash, metadata, ready_for_claim FROM sync.deposit AS d INNER JOIN sync.block AS b ON d.block_id = b.id WHERE dest_net = $1 AND ready_for_claim = true " + fromNetworkSQL + " AND leaf_type = $2 " + addrSQL + " AND ignore = false AND NOT EXISTS (SELECT 1 FROM sync.claim c WHERE c.network_id = $1 AND c.index = d.deposit_cnt AND ((d.network_id = 0 AND c.mainnet_flag) OR (d.network_id <> 0 AND NOT c.mainnet_flag AND c.rollup_index + 1 = d.network_id))) AND NOT EXISTS (SELECT 1 FROM sync.monitored_txs mt WHERE mt.deposit_id = d.id) ORDER BY d.deposit_cnt ASC "
 	var rows pgx.Rows
 	if limit > 0 {
 		getPendingDepositsToClaimSQL += "LIMIT $3 OFFSET $4"
