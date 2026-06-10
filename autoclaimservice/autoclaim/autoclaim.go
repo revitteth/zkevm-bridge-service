@@ -316,7 +316,30 @@ func (ac *autoclaim) getBridgesToClaim() ([]*pb.Deposit, error) {
 		}
 		bridges = append(bridges, authorizedBridges...)
 	}
-	return bridges, nil
+	return ac.filterBySourceNetwork(bridges), nil
+}
+
+// filterBySourceNetwork drops bridges that do not originate from cfg.SourceNetworkID, so the
+// claimer only sponsors (pays gas for) bridges from our own network. When SourceNetworkID is
+// unset it is a no-op and every source network is claimed.
+func (ac *autoclaim) filterBySourceNetwork(bridges []*pb.Deposit) []*pb.Deposit {
+	if ac.cfg.SourceNetworkID == nil {
+		return bridges
+	}
+	src := *ac.cfg.SourceNetworkID
+	filtered := make([]*pb.Deposit, 0, len(bridges))
+	var skipped int
+	for _, b := range bridges {
+		if b.NetworkId == src {
+			filtered = append(filtered, b)
+		} else {
+			skipped++
+		}
+	}
+	if skipped > 0 {
+		log.Infof("Skipped %d bridge(s) not originating from source network %d (only sponsoring source network %d)", skipped, src, src)
+	}
+	return filtered
 }
 
 func (ac *autoclaim) getPendingBridges(leafType uint32, destAddress common.Address) ([]*pb.Deposit, uint64, error) {
